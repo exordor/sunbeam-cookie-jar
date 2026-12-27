@@ -25,3 +25,11 @@ describe("origin patterns", () => {
     expect(originPatternMatchesOrigin("http://*.douyin.com/*", "https://www.douyin.com")).toBe(false);
   });
 });
+
+describe("shared hosting suffixes", () => {
+  it("keeps sites under a public suffix separate", () => {
+    expect(siteDomainFromHostname("foo.github.io")).toBe("foo.github.io");
+    expect(siteDomainFromHostname("my-app.vercel.app")).toBe("my-app.vercel.app");
+    expect(siteOriginPatterns("github.io", "https:")).toEqual(["http://github.io/*", "https://github.io/*"]);
+  });
+});

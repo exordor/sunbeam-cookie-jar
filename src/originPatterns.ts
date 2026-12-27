@@ -1,22 +1,7 @@
-const COMMON_SECOND_LEVEL_SUFFIXES = new Set([
-  "ac.uk",
-  "co.jp",
-  "co.kr",
-  "co.nz",
-  "co.uk",
-  "com.au",
-  "com.br",
-  "com.cn",
-  "com.hk",
-  "com.sg",
-  "com.tw",
-  "gov.uk",
-  "net.au",
-  "net.cn",
-  "org.au",
-  "org.cn",
-  "org.uk"
-]);
+import { getDomain, getPublicSuffix } from "tldts";
+
+// Private suffixes (github.io, vercel.app, ...) separate sites owned by different people.
+const PSL_OPTIONS = { allowPrivateDomains: true };
 
 export function siteDomainFromHostname(hostname: string): string {
   const host = hostname.trim().toLowerCase().replace(/\.$/, "");
@@ -24,17 +9,11 @@ export function siteDomainFromHostname(hostname: string): string {
     return host;
   }
 
-  const labels = host.split(".").filter(Boolean);
-  if (labels.length <= 2) {
-    return host;
-  }
+  return getDomain(host, PSL_OPTIONS) ?? host;
+}
 
-  const lastTwo = labels.slice(-2).join(".");
-  if (COMMON_SECOND_LEVEL_SUFFIXES.has(lastTwo) && labels.length >= 3) {
-    return labels.slice(-3).join(".");
-  }
-
-  return lastTwo;
+export function isPublicSuffix(host: string): boolean {
+  return getPublicSuffix(host, PSL_OPTIONS) === host;
 }
 
 export function siteOriginPatterns(siteDomain: string, protocol: string): string[] {
@@ -85,7 +64,7 @@ function normalSiteSchemes(protocol: string): string[] {
 }
 
 function shouldIncludeSubdomains(host: string): boolean {
-  return Boolean(host) && host !== "localhost" && !isIpAddress(host);
+  return Boolean(host) && host !== "localhost" && !isIpAddress(host) && !isPublicSuffix(host);
 }
 
 function isIpAddress(host: string): boolean {

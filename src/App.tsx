@@ -7,6 +7,7 @@ import {
   loadCookiesForSite,
   loadCookiesForUrl,
   removeCookie,
+  replaceCookie,
   requestOriginPermissions,
   setCookie,
   setStoredExportFormat,
@@ -320,12 +321,8 @@ export default function App() {
     setLoading(true);
 
     try {
-      const identityChanged = cookieIdentityKey(editCookie) !== cookieIdentityKey(nextCookie);
       if (runtimeMode === "extension") {
-        if (identityChanged) {
-          await removeCookie(editCookie);
-        }
-        await setCookie(nextCookie);
+        await replaceCookie(editCookie, nextCookie);
         await refreshCookies();
       } else {
         setCookies((current) => {

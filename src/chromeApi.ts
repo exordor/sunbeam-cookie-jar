@@ -1,6 +1,6 @@
 import { cookieIdentityKey, toRemoveDetails, toSetDetails } from "./cookieIdentity";
 import { toSerializableCookie } from "./exportFormats";
-import { siteDomainFromHostname, siteOriginPatterns } from "./originPatterns";
+import { isPublicSuffix, siteDomainFromHostname, siteOriginPatterns } from "./originPatterns";
 import type { SerializableCookie } from "./types";
 
 export interface ActivePage {
@@ -16,22 +16,24 @@ export function isChromeExtensionRuntime(): boolean {
 }
 
 export async function getActivePage(): Promise<ActivePage> {
-  const tabs = await queryTabsWithRetry({ active: true, lastFocusedWindow: true });
-  const fallbackTabs = tabs.some((tab) => isSupportedTabUrl(tab.url)) ? tabs : await queryTabs({ active: true });
-  const allTabs = fallbackTabs.some((tab) => isSupportedTabUrl(tab.url)) ? fallbackTabs : await queryTabs({});
+  // getCurrent() returns a tab only when popup.html itself is open as a tab, not in the action popup.
+  const ownTab = await getCurrentTab();
+  let tab: chrome.tabs.Tab | undefined;
 
-  const tab = allTabs
-    .filter((candidate) => isSupportedTabUrl(candidate.url))
-    .sort((left, right) => (right.lastAccessed ?? 0) - (left.lastAccessed ?? 0))[0];
-  if (!tab?.url) {
-    throw new Error("No active tab URL is available.");
+  // When popup.html is opened as a tab (E2E), use the most recent web page instead.
+  // Any other unsupported active tab is an error: never act on a site the user is not looking at.
+  if (ownTab) {
+    tab = (await queryTabs({}))
+      .filter((candidate) => isSupportedTabUrl(candidate.url))
+      .sort((left, right) => (right.lastAccessed ?? 0) - (left.lastAccessed ?? 0))[0];
+  } else {
+    tab = (await queryActiveTabWithRetry())[0];
   }
-
-  const parsed = new URL(tab.url);
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+  if (!tab?.url || !isSupportedTabUrl(tab.url)) {
     throw new Error("Cookie access is available for http and https pages.");
   }
 
+  const parsed = new URL(tab.url);
   const siteDomain = siteDomainFromHostname(parsed.hostname);
 
   return {
@@ -43,17 +45,21 @@ export async function getActivePage(): Promise<ActivePage> {
   };
 }
 
-async function queryTabsWithRetry(queryInfo: chrome.tabs.QueryInfo): Promise<chrome.tabs.Tab[]> {
-  let lastResult: chrome.tabs.Tab[] = [];
+async function getCurrentTab(): Promise<chrome.tabs.Tab | undefined> {
+  return new Promise((resolve) => chrome.tabs.getCurrent(resolve));
+}
+
+async function queryActiveTabWithRetry(): Promise<chrome.tabs.Tab[]> {
+  let result: chrome.tabs.Tab[] = [];
 
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    lastResult = await queryTabs(queryInfo);
-    if (lastResult.some((tab) => isSupportedTabUrl(tab.url))) {
-      return lastResult;
+    result = await queryTabs({ active: true, lastFocusedWindow: true });
+    if (result[0]?.url) {
+      break;
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  return lastResult;
+  return result;
 }
 
 function isSupportedTabUrl(url: string | undefined): boolean {
@@ -113,7 +119,8 @@ export async function loadCookiesForUrl(url: string): Promise<SerializableCookie
 
 export async function loadCookiesForSite(page: ActivePage): Promise<SerializableCookie[]> {
   const [domainCookies, urlCookies] = await Promise.all([
-    getCookies({ domain: page.siteDomain }),
+    // A domain query on a public suffix would return other people's sites.
+    isPublicSuffix(page.siteDomain) ? Promise.resolve([]) : getCookies({ domain: page.siteDomain }),
     getCookies({ url: page.url })
   ]);
 
@@ -165,6 +172,22 @@ export async function setCookie(cookie: SerializableCookie): Promise<void> {
       resolve();
     });
   });
+}
+
+export async function replaceCookie(previous: SerializableCookie, next: SerializableCookie): Promise<void> {
+  if (cookieIdentityKey(previous) === cookieIdentityKey(next)) {
+    await setCookie(next);
+    return;
+  }
+
+  // Remove first: removing afterwards could also match the new cookie's name and URL.
+  await removeCookie(previous);
+  try {
+    await setCookie(next);
+  } catch (error) {
+    await setCookie(previous);
+    throw error;
+  }
 }
 
 export async function getStoredExportFormat(): Promise<string | undefined> {

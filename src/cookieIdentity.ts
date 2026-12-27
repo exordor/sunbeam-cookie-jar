@@ -18,9 +18,12 @@ export function partitionKeyString(partitionKey?: CookiePartitionKey): string {
   return JSON.stringify(partitionKey, Object.keys(partitionKey).sort());
 }
 
-export function cookieIdentityKey(cookie: Pick<SerializableCookie, "domain" | "name" | "path" | "storeId" | "partitionKey">): string {
+export function cookieIdentityKey(
+  cookie: Pick<SerializableCookie, "domain" | "hostOnly" | "name" | "path" | "storeId" | "partitionKey">
+): string {
   return [
-    normalizeCookieDomain(cookie.domain),
+    // A host-only cookie and a domain cookie of the same name coexist in the browser.
+    `${cookie.hostOnly ? "" : "."}${normalizeCookieDomain(cookie.domain)}`,
     normalizePath(cookie.path),
     cookie.name,
     cookie.storeId,
